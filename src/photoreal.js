@@ -1,10 +1,7 @@
-import { createGuidedDenoiser } from './denoise.js';
 import { EXPORT_SIZES, renderRealisticExport } from './realistic-export.js';
 import { createOidnPreview } from './realistic-preview.js';
-import { withoutPreviewOnlyLights } from './realistic-lights.js';
 import { applyWebcamNoise } from './webcam-noise.js';
 
-export const PREVIEW_SETTINGS = { samples: 8, scale: .45, bounces: 3, tiles: 2 };
 const OIDN_PREVIEW_SETTINGS = { samples: 12, renderScale: .75, bounces: 4 };
 
 export const EXPORT_PRESETS = {
@@ -16,15 +13,13 @@ export const EXPORT_PRESETS = {
 const exportCancelled = Symbol('export cancelled');
 const previewSettleDelay = 200;
 
-export function createPhotoreal(renderer, scene, camera, preview, report, reportExport, texturesReady, requestFrame) {
+export function createPhotoreal(renderer, scene, camera, report, reportExport, texturesReady, requestFrame) {
   const gl = renderer.getContext();
-  let tracer, denoiser, oidnPreview, library, starting;
-  let webGpuUnavailable = false;
+  let oidnPreview, starting;
   let enabled = false, failed = false, exporting = false, cancelled = false;
   let cancelPreparation;
   let pending = true, materialsChanged = true, lightsChanged = true, changed = performance.now();
   let visibilityChanged = false;
-  let presentedExposure, filteredReflectionVersion;
   let contextGeneration = 0;
   let noise = 'none', frameCanvas, frameContext, cleanFrame;
 
@@ -82,18 +77,14 @@ export function createPhotoreal(renderer, scene, camera, preview, report, report
     checkActive();
   }
 
-  function releaseTracer() {
+  function releasePreview() {
     hideFrame();
     oidnPreview?.dispose().catch(error => console.error('Realistic preview cleanup failed', error));
     oidnPreview = null;
-    denoiser?.dispose();
-    tracer?.dispose();
-    denoiser = tracer = null;
-    filteredReflectionVersion = undefined;
   }
 
   function start() {
-    if (tracer || oidnPreview) return Promise.resolve();
+    if (oidnPreview) return Promise.resolve();
     if (starting) return starting;
     const generation = contextGeneration;
     starting = (async () => {
@@ -101,44 +92,16 @@ export function createPhotoreal(renderer, scene, camera, preview, report, report
       try {
         await prepareScene(() => checkPreviewContext(generation));
         checkPreviewContext(generation);
-        if (exporting) return;
-        if (navigator.gpu && !webGpuUnavailable) {
-          try {
-            const settings = { ...OIDN_PREVIEW_SETTINGS, exposure: renderer.toneMappingExposure };
-            const candidate = await createOidnPreview(renderer.domElement, scene, camera, settings, report, showFrame);
-            if (generation !== contextGeneration || gl.isContextLost() || exporting) {
-              await candidate.dispose();
-              checkPreviewContext(generation);
-              return;
-            }
-            oidnPreview = candidate;
-            pending = materialsChanged = lightsChanged = true;
-            return;
-          } catch (error) {
-            checkPreviewContext(generation);
-            if (exporting) return;
-            webGpuUnavailable = true;
-            console.warn('WebGPU preview unavailable, using WebGL', error);
-          }
+        if (!enabled || exporting) return;
+        if (!navigator.gpu) throw new Error('Realistic preview requires WebGPU.');
+        const settings = { ...OIDN_PREVIEW_SETTINGS, exposure: renderer.toneMappingExposure };
+        const candidate = await createOidnPreview(renderer.domElement, scene, camera, settings, report, showFrame);
+        if (generation !== contextGeneration || gl.isContextLost() || !enabled || exporting) {
+          await candidate.dispose();
+          return;
         }
-        library = await (library ?? import('three-gpu-pathtracer'));
-        checkPreviewContext(generation);
-        if (exporting) return;
-        if (!renderer.extensions.has('EXT_color_buffer_float')) {
-          throw new Error('This GPU does not support the floating point buffers required for the realistic preview.');
-        }
-        tracer = new library.WebGLPathTracer(renderer);
-        tracer.renderToCanvas = false;
-        tracer.renderDelay = 0;
-        tracer.filterGlossyFactor = .5;
-        withoutPreviewOnlyLights(scene, () => tracer.setScene(scene, camera));
-        checkPreviewContext(generation);
-        denoiser = createGuidedDenoiser(renderer, preview, camera);
-        pending = true;
-        materialsChanged = lightsChanged = visibilityChanged = false;
-      } catch (error) {
-        if (generation === contextGeneration) releaseTracer();
-        throw error;
+        oidnPreview = candidate;
+        pending = materialsChanged = lightsChanged = visibilityChanged = true;
       } finally {
         if (generation === contextGeneration) {
           starting = null;
@@ -149,61 +112,39 @@ export function createPhotoreal(renderer, scene, camera, preview, report, report
     return starting;
   }
 
-  function configurePreview() {
-    tracer.bounces = PREVIEW_SETTINGS.bounces;
-    tracer.filterGlossyFactor = .5;
-    tracer.tiles.set(PREVIEW_SETTINGS.tiles, PREVIEW_SETTINGS.tiles);
-    tracer.renderScale = PREVIEW_SETTINGS.scale / renderer.getPixelRatio();
-  }
-
-  function sync() {
-    scene.updateMatrixWorld(true);
-    if (visibilityChanged) {
-      withoutPreviewOnlyLights(scene, () => tracer.setScene(scene, camera));
-    } else {
-      tracer.setCamera(camera);
-      if (materialsChanged) tracer.updateMaterials();
-      if (lightsChanged) withoutPreviewOnlyLights(scene, () => tracer.updateLights());
-    }
-    materialsChanged = lightsChanged = visibilityChanged = false;
-    pending = false;
-  }
-
   function previewFailed(error, generation) {
     if (error === exportCancelled || generation !== contextGeneration || gl.isContextLost()) return;
     console.error('Realistic preview failed', error);
     failed = true;
-    releaseTracer();
-    if (enabled) report('Realistic preview unavailable');
+    releasePreview();
+    if (enabled) report(navigator.gpu ? 'Realistic preview unavailable' : 'Realistic preview requires WebGPU');
   }
 
-  renderer.domElement.addEventListener('webglcontextlost', event => {
+  function contextLost(event) {
     event.preventDefault();
     contextGeneration++;
     starting = null;
-    releaseTracer();
+    releasePreview();
     report('Graphics context lost. Waiting for the browser to restore it…');
-  });
+  }
 
-  renderer.domElement.addEventListener('webglcontextrestored', () => {
+  function contextRestored() {
     pending = true;
     materialsChanged = lightsChanged = true;
     failed = false;
-    webGpuUnavailable = false;
     changed = performance.now();
     report(enabled ? 'Preparing realistic lighting…' : 'Fast preview');
-  });
+  }
+
+  renderer.domElement.addEventListener('webglcontextlost', contextLost);
+  renderer.domElement.addEventListener('webglcontextrestored', contextRestored);
 
   return {
     get exporting() { return exporting; },
     get nextFrameAt() {
       if (!enabled || failed || exporting || starting || gl.isContextLost()) return Infinity;
-      if (pending || (!tracer && !oidnPreview)) return changed + previewSettleDelay;
-      const exposure = renderer.toneMappingExposure;
-      const active = oidnPreview
-        ? oidnPreview.needsFrame(exposure)
-        : tracer.samples < PREVIEW_SETTINGS.samples || presentedExposure !== exposure;
-      return active ? changed + previewSettleDelay : Infinity;
+      if (pending || !oidnPreview || oidnPreview.needsFrame(renderer.toneMappingExposure)) return changed + previewSettleDelay;
+      return Infinity;
     },
     cancel() {
       cancelled = true;
@@ -238,38 +179,16 @@ export function createPhotoreal(renderer, scene, camera, preview, report, report
     frame() {
       if (performance.now() < this.nextFrameAt) return;
       const generation = contextGeneration;
-      if (!tracer && !oidnPreview) {
-        if (!starting) start().catch(error => previewFailed(error, generation));
+      if (!oidnPreview) {
+        start().catch(error => previewFailed(error, generation));
         return;
       }
       try {
-        if (oidnPreview) {
-          if (pending) {
-            oidnPreview.sync({ materialsChanged, lightsChanged, visibilityChanged });
-            pending = materialsChanged = lightsChanged = visibilityChanged = false;
-          }
-          oidnPreview.frame(renderer.toneMappingExposure);
-          return;
-        }
         if (pending) {
-          configurePreview();
-          sync();
+          oidnPreview.sync({ materialsChanged, lightsChanged, visibilityChanged });
+          pending = materialsChanged = lightsChanged = visibilityChanged = false;
         }
-        const refining = tracer.samples < PREVIEW_SETTINGS.samples;
-        if (!refining && presentedExposure === renderer.toneMappingExposure) return;
-        if (refining) tracer.renderSample();
-        if (tracer.samples >= PREVIEW_SETTINGS.samples) {
-          if (refining || filteredReflectionVersion !== preview.reflectionVersion) {
-            denoiser.filter(tracer.target.texture, tracer.target.width, tracer.target.height);
-            filteredReflectionVersion = preview.reflectionVersion;
-          }
-          denoiser.present();
-          showFrame(renderer.domElement);
-          presentedExposure = renderer.toneMappingExposure;
-          report('WebGL realistic preview ready · export adds detail');
-        } else {
-          report(tracer.isCompiling ? 'Preparing realistic lighting…' : `Refining light · ${Math.floor(tracer.samples)} / ${PREVIEW_SETTINGS.samples}`);
-        }
+        oidnPreview.frame(renderer.toneMappingExposure);
       } catch (error) {
         previewFailed(error, generation);
       }
@@ -306,6 +225,14 @@ export function createPhotoreal(renderer, scene, camera, preview, report, report
         pending = true;
         changed = performance.now();
       }
+    },
+    dispose() {
+      this.cancel();
+      contextGeneration++;
+      renderer.domElement.removeEventListener('webglcontextlost', contextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', contextRestored);
+      releasePreview();
+      frameCanvas?.remove();
     },
   };
 }

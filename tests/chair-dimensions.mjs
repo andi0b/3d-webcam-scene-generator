@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { PathTracingSceneGenerator } from 'three-gpu-pathtracer';
+import { setCommonAttributes } from 'three-gpu-pathtracer/src/core/utils/GeometryPreparationUtils.js';
+import { PathtracerBVHComputeData } from 'three-gpu-pathtracer/src/webgpu/nodes/PathtracerBVHComputeData.js';
 
 // The chair builds its procedural textures in a browser canvas. Geometry and
 // bounds can be checked in Node using a minimal drawing-context substitute.
@@ -58,20 +59,27 @@ for (const side of [-1, 1]) {
   }
 }
 
-// The tracer merges meshes in UUID order. Check the material on the actual
-// merged triangles, since a material can be present but applied to the wrong mesh.
+// Every chair mesh should contribute its triangles and material to the tracer.
 const meshes = [];
-chair.traverse(object => { if (object.isMesh) meshes.push(object); });
-meshes.sort((a, b) => a.uuid.localeCompare(b.uuid));
-const generated = new PathTracingSceneGenerator(chair).generate();
-const { groups, index } = generated.geometry;
-const materialIndices = generated.geometry.getAttribute('materialIndex');
-assert.equal(groups.length, meshes.length);
-for (const { start, count, materialIndex } of groups) {
-  const expected = meshes[materialIndex].material;
-  const expectedIndex = generated.materials.indexOf(expected);
-  for (let i = start; i < start + count; i++) {
-    assert.equal(materialIndices.getX(index.getX(i)), expectedIndex, 'Merged triangles must retain their source material');
+chair.traverse(object => {
+  if (!object.isMesh) return;
+  meshes.push(object);
+  setCommonAttributes(object.geometry, ['normal', 'tangent']);
+});
+const materials = [...new Set(meshes.map(mesh => mesh.material))];
+const data = new PathtracerBVHComputeData(chair, { getMaterialIndex: material => materials.indexOf(material) });
+await data.update();
+const records = data.getAllObjectInfo();
+for (const mesh of meshes) {
+  const meshRecords = records.filter(({ object }) => object === mesh);
+  assert.ok(meshRecords.length > 0);
+  let triangles = 0;
+  for (const record of meshRecords) {
+    assert.ok(record.visible, `${mesh.name || mesh.type} must be visible to the tracer`);
+    triangles += record.primitiveCount;
+    assert.equal(data.getMaterial(record), mesh.material);
   }
+  assert.equal(triangles, mesh.geometry.index.count / 3);
 }
-console.log('PASS: chair triangles retain their materials after path-tracer scene merging');
+data.dispose();
+console.log('PASS: chair meshes retain their triangles and materials in the path tracer');

@@ -29,7 +29,7 @@ const nightWeather = {
 };
 
 export function createLighting(scene, { sideWindow, clerestory, ceiling, deskLamp, shelfLamp, shelfWash, backdrop }) {
-  // Both path tracers sample the spotlight's disc. A distant disc with no
+  // The path tracer samples the spotlight's disc. A distant disc with no
   // falloff gives nearly parallel rays and softens edges away from the caster.
   const sun = new THREE.SpotLight(light6500K, 0, 0, Math.PI / 4, .15, 0);
   sun.target.position.set(.5, 1.1, -2.8);
@@ -53,16 +53,16 @@ export function createLighting(scene, { sideWindow, clerestory, ceiling, deskLam
   const wallBounceLight = new THREE.RectAreaLight(light5800K, 0, 5.8, 3.1);
   wallBounceLight.position.set(.2, 2, 2.85);
   const floorBounceLight = new THREE.RectAreaLight(light4800K, 0, 5.8, 4.4);
-  wallBounceLight.userData.previewOnly = floorBounceLight.userData.previewOnly = true;
+  // The raster pipeline enables these only during its synchronous draws.
+  wallBounceLight.visible = floorBounceLight.visible = false;
   // Keep the one-sided emitter below the boards so it lights legs down to floor level.
   floorBounceLight.position.set(.2, FLOOR_TOP - .005, -.2);
   floorBounceLight.rotation.x = Math.PI / 2;
   scene.add(sun, sun.target, fill, wallBounceLight, floorBounceLight);
   const exteriorLight = sideWindow.exteriorLight;
   const shadowLights = [ceiling.light, sun, exteriorLight];
-  const rasterLights = [
-    ...shadowLights, clerestory.light, deskLamp.light, shelfLamp.light, shelfWash, fill, wallBounceLight, floorBounceLight,
-  ];
+  const sceneLights = [...shadowLights, clerestory.light, deskLamp.light, shelfLamp.light, shelfWash, fill];
+  const rasterLights = [...sceneLights, wallBounceLight, floorBounceLight];
 
   return {
     rasterLights,
@@ -116,7 +116,7 @@ export function createLighting(scene, { sideWindow, clerestory, ceiling, deskLam
       wallBounceLight.intensity = .60 * bounceIntensity;
       floorBounceLight.intensity = .30 * bounceIntensity;
       // The tracer picks from visible lights uniformly. Disabled lights would waste samples.
-      for (const light of rasterLights) {
+      for (const light of sceneLights) {
         light.visible = light.intensity > 0;
       }
       deskLamp.bulb.color.set(deskOn ? deskBulb2900K : '#77716b');

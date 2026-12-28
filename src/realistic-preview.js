@@ -1,5 +1,4 @@
 import { createOidnRenderer } from './realistic-export.js';
-import { withoutPreviewOnlyLights } from './realistic-lights.js';
 
 export async function createOidnPreview(fastCanvas, scene, camera, settings, report, showFrame) {
   const canvas = document.createElement('canvas');
@@ -8,6 +7,7 @@ export async function createOidnPreview(fastCanvas, scene, camera, settings, rep
   const { renderer, tracer } = pipeline;
   const traceCamera = camera.clone();
   let rendering = false;
+  let presented = false;
 
   tracer.addEventListener('progress', ({ stage, samples }) => {
     if (!rendering) return;
@@ -17,7 +17,7 @@ export async function createOidnPreview(fastCanvas, scene, camera, settings, rep
   });
 
   try {
-    withoutPreviewOnlyLights(scene, () => tracer.setScene(scene, traceCamera));
+    await tracer.setScene(scene, traceCamera);
     if (failure) throw failure;
   } catch (error) {
     await pipeline.dispose();
@@ -27,6 +27,7 @@ export async function createOidnPreview(fastCanvas, scene, camera, settings, rep
   function pause() {
     if (!rendering) return;
     rendering = false;
+    presented = false;
     tracer.reset();
   }
 
@@ -35,11 +36,12 @@ export async function createOidnPreview(fastCanvas, scene, camera, settings, rep
     tracer.renderSample();
     if (failure) throw failure;
     showFrame(canvas);
+    presented = true;
   }
 
   return {
     needsFrame(exposure) {
-      return rendering || (tracer.renderToCanvas && renderer.toneMappingExposure !== exposure);
+      return rendering || (presented && renderer.toneMappingExposure !== exposure);
     },
     sync({ materialsChanged, lightsChanged, visibilityChanged }) {
       if (failure) throw failure;
@@ -52,9 +54,10 @@ export async function createOidnPreview(fastCanvas, scene, camera, settings, rep
       if (visibilityChanged) tracer.updateTransforms();
       if (lightsChanged) {
         scene.updateMatrixWorld(true);
-        withoutPreviewOnlyLights(scene, () => tracer.updateLights());
+        tracer.updateLights();
       }
       tracer.renderToCanvas = false;
+      presented = false;
       rendering = true;
       report('Preparing realistic lighting…');
     },
@@ -63,7 +66,7 @@ export async function createOidnPreview(fastCanvas, scene, camera, settings, rep
       const exposureChanged = renderer.toneMappingExposure !== exposure;
       renderer.toneMappingExposure = exposure;
       if (!rendering) {
-        if (exposureChanged && tracer.renderToCanvas) present();
+        if (exposureChanged && presented) present();
         return;
       }
       tracer.renderSample();

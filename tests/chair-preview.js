@@ -39,32 +39,61 @@ const views = solo ? { front:[-1.85,1.22,2.52], rear:[-1.72,1.13,-2.16], side:[-
 function setView(name) { params.set("view",name); camera.position.set(...views[name]); controls.update(); }
 document.querySelectorAll('[data-view]').forEach(button=>button.onclick=()=>setView(button.dataset.view));
 setView(Object.hasOwn(views, params.get('view')) ? params.get('view') : 'front');
-let tracer, realistic=false, initializing=false;
+let gpuRenderer, tracer, realistic=false, initializing=false;
 const status=document.querySelector('#status'), lighting=document.querySelector('#lighting');
-controls.addEventListener('change',()=>{if(tracer && realistic){tracer.updateCamera();tracer.reset();}});
+controls.addEventListener('change',()=>{if(tracer && realistic)tracer.updateCamera();});
+function showRealistic(value) {
+  realistic=value;
+  lighting.setAttribute('aria-pressed',String(value));
+  lighting.textContent=value?'Fast lighting':'Realistic lighting';
+  renderer.domElement.hidden=value;
+  if(gpuRenderer)gpuRenderer.domElement.hidden=!value;
+  light.intensity=value ? .5 : 3;
+  fill.intensity=value ? .5 : 1.5;
+  scene.environmentIntensity=value ? .75 : 1;
+}
 lighting.onclick=async()=>{
   if(initializing)return;
-  realistic=!realistic; lighting.setAttribute('aria-pressed',String(realistic));
-  lighting.textContent=realistic?'Fast lighting':'Realistic lighting';
-  if(!realistic){light.intensity=3;fill.intensity=1.5;scene.environmentIntensity=1;status.textContent='';return;}
-  light.intensity=.5; fill.intensity=.5; scene.environmentIntensity=.75;
-  if(tracer){tracer.updateLights();tracer.updateEnvironment();tracer.updateCamera();tracer.reset();return;}
+  if(realistic){showRealistic(false);status.textContent='';return;}
+  if(tracer){showRealistic(true);tracer.updateLights();tracer.updateEnvironment();tracer.updateCamera();return;}
   initializing=true; status.textContent='Preparing…';
   try {
-    const {WebGLPathTracer,GradientEquirectTexture}=await import('three-gpu-pathtracer');
+    if(!navigator.gpu)throw new Error('Realistic lighting requires WebGPU.');
+    const [{ WebGPURenderer }, { WebGPUPathTracer }, { GradientEquirectTexture }] = await Promise.all([
+      import('three/webgpu'), import('three-gpu-pathtracer/webgpu'), import('three-gpu-pathtracer'),
+    ]);
+    gpuRenderer=new WebGPURenderer({ antialias:false, trackTimestamp:true });
+    await gpuRenderer.init();
+    if(!gpuRenderer.backend.isWebGPUBackend)throw new Error('Unable to initialize WebGPU.');
+    gpuRenderer.setSize(innerWidth,innerHeight);
+    gpuRenderer.toneMapping=THREE.ACESFilmicToneMapping;
     const sky=new GradientEquirectTexture(128); sky.topColor.set('#edf2f5'); sky.bottomColor.set('#d6d0c3'); sky.update();
-    scene.environment=sky; tracer=new WebGLPathTracer(renderer);
-    tracer.renderScale=.7/renderer.getPixelRatio(); tracer.bounces=3; tracer.tiles.set(2,2);
-    tracer.setScene(scene,camera); tracer.reset();
+    scene.environment=sky;
+    light.intensity=fill.intensity=.5;
+    scene.environmentIntensity=.75;
+    tracer=new WebGPUPathTracer(gpuRenderer);
+    tracer.adaptiveFrameBudget=gpuRenderer.hasFeature('timestamp-query');
+    tracer.renderScale=.7;
+    tracer.maxBounces=3;
+    tracer.maxSamples=48;
+    await tracer.setScene(scene,camera);
+    document.body.appendChild(gpuRenderer.domElement);
+    showRealistic(true);
   } catch(error) {
-    console.error(error); realistic=false; light.intensity=3; fill.intensity=1.5; scene.environmentIntensity=1; lighting.setAttribute('aria-pressed','false');
-    lighting.textContent='Realistic lighting'; status.textContent='Realistic lighting unavailable';
+    console.error(error);
+    scene.environment?.dispose();
+    scene.environment=null;
+    tracer?.dispose();
+    gpuRenderer?.dispose();
+    gpuRenderer=tracer=undefined;
+    showRealistic(false);
+    status.textContent='Realistic lighting unavailable';
   } finally {initializing=false;}
 };
-addEventListener('resize',()=>{fitCamera();renderer.setSize(innerWidth,innerHeight);if(tracer){tracer.updateCamera();tracer.reset();}});
+addEventListener('resize',()=>{fitCamera();renderer.setSize(innerWidth,innerHeight);gpuRenderer?.setSize(innerWidth,innerHeight);if(tracer && !initializing)tracer.updateCamera();});
 renderer.setAnimationLoop(()=>{
   if(realistic && tracer && !initializing){
-    if(tracer.samples<48){tracer.renderSample();status.textContent=`Refining ${Math.floor(tracer.samples)} / 48`;}
-    else status.textContent='Ready';
+    tracer.renderSample();
+    status.textContent=tracer.complete?'Ready':'Refining lighting…';
   } else renderer.render(scene,camera);
 });

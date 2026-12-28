@@ -142,9 +142,6 @@ export function createPipeline(renderer, scene, camera, rasterLights, onReflecti
   }
 
   return {
-    get guides() {
-      return { normal: ao.normalRenderTarget.texture, depth: ao.normalRenderTarget.depthTexture, color: composer.readBuffer.texture };
-    },
     get reflectionVersion() { return publishedVersion; },
     get reflectionAt() {
       return publishedVersion === previewVersion || preparingEnvironment ? Infinity : reflectionRefreshAt;
@@ -176,7 +173,7 @@ export function createPipeline(renderer, scene, camera, rasterLights, onReflecti
       ambientOcclusion = enableAO;
       smaa.enabled = antialiasing;
       // Output to screen leaves HDR in readBuffer. With SMAA the two swaps
-      // cancel, so readBuffer still holds HDR for exposure and denoising.
+      // cancel, so readBuffer still holds HDR for exposure.
       output.needsSwap = antialiasing;
     },
     resize(w, h, ratio) {

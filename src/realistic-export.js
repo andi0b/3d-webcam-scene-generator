@@ -1,5 +1,4 @@
 import { applyWebcamNoise } from './webcam-noise.js';
-import { withoutPreviewOnlyLights } from './realistic-lights.js';
 import { exposureMultiplier } from './exposure.js';
 
 export const EXPORT_SIZES = {
@@ -23,7 +22,7 @@ export async function createOidnRenderer(canvas, settings, onFailure, { checkCan
   const renderer = new WebGPURenderer({ canvas, alpha: false, antialias: false, trackTimestamp: true });
   const weightDownload = new AbortController();
   let auxWeights;
-  let tracer, denoiser, initialized = false, disposed = false, failure;
+  let tracer, denoiser, upscaler, initialized = false, disposed = false, failure;
   const onDeviceLost = renderer.onDeviceLost.bind(renderer);
   const onError = renderer.onError.bind(renderer);
   const fail = error => {
@@ -48,9 +47,16 @@ export async function createOidnRenderer(canvas, settings, onFailure, { checkCan
     if (auxWeights) weightDownload.abort();
     try {
       tracer?.dispose();
-      denoiser?.dispose();
     } finally {
-      if (initialized) await renderer.dispose();
+      try {
+        denoiser?.dispose();
+      } finally {
+        try {
+          upscaler?.dispose();
+        } finally {
+          if (initialized) await renderer.dispose();
+        }
+      }
     }
   }
 
@@ -67,13 +73,14 @@ export async function createOidnRenderer(canvas, settings, onFailure, { checkCan
     renderer.toneMappingExposure = settings.exposure ?? exposureMultiplier();
 
     tracer = new WebGPUPathTracer(renderer);
+    // Three.js disables timestamp tracking when the device lacks this feature.
+    tracer.adaptiveFrameBudget = renderer.hasFeature('timestamp-query');
     tracer.renderScale = settings.renderScale ?? 1;
     tracer.maxSamples = settings.samples;
     tracer.maxBounces = settings.bounces;
     tracer.renderDelay = 0;
     tracer.fadeDuration = 0;
     tracer.dynamicLowRes = false;
-    tracer.asyncCompile = true;
     tracer.renderToCanvas = false;
 
     const weights = `${import.meta.env.BASE_URL}assets/oidn/`;
@@ -117,12 +124,12 @@ export async function createOidnRenderer(canvas, settings, onFailure, { checkCan
       fail(new Error(`Open Image Denoise failed: ${error.message || error}`));
     });
     tracer.setDenoiser(denoiser);
-    denoiser = null; // The tracer owns the attached denoiser.
     if (tracer.renderScale < 1) {
       const { Upscaler } = await import('@pmndrs/upscaler');
       checkCancelled();
       if (failure) throw failure;
-      tracer.setUpscaler(new FSRUpscaler({ Upscaler }));
+      upscaler = new FSRUpscaler({ Upscaler });
+      tracer.setUpscaler(upscaler);
     }
     return { renderer, tracer, dispose };
   } catch (error) {
@@ -152,7 +159,7 @@ export async function renderRealisticExport(scene, camera, settings, { width, he
         lastProgressAt = performance.now();
         lastProgress = position;
       }
-      if (stage === 'compiling') report({ stage: 'preparing' });
+      if (stage === 'building' || stage === 'compiling') report({ stage: 'preparing' });
       if (stage === 'rendering') report({ stage: 'rendering', progress });
       if (stage === 'denoising') report({ stage: 'finishing' });
     });
@@ -160,7 +167,7 @@ export async function renderRealisticExport(scene, camera, settings, { width, he
     report({ stage: 'preparing' });
     await nextFrame();
     checkActive();
-    withoutPreviewOnlyLights(scene, () => tracer.setScene(scene, camera));
+    await tracer.setScene(scene, camera);
     lastProgressAt = performance.now();
 
     while (true) {

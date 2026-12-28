@@ -1,9 +1,16 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { createOidnRenderer } from '../src/realistic-export.js';
+import { createOidnRenderer, renderRealisticExport } from '../src/realistic-export.js';
 
 const mocks = vi.hoisted(() => ({
   initUNetFromBuffer: vi.fn(),
   initUNetFromURL: vi.fn(),
+  hasFeature: vi.fn(),
+  setScene: vi.fn(),
+  renderSample: vi.fn(),
+  disposeRenderer: vi.fn(),
+  disposeTracer: vi.fn(),
+  disposeDenoiser: vi.fn(),
+  disposeUpscaler: vi.fn(),
 }));
 
 vi.mock('oidn-webgpu', () => mocks);
@@ -13,21 +20,32 @@ vi.mock('three/webgpu', () => ({
     backend = { isWebGPUBackend: true };
     async init() {}
     setPixelRatio() {}
+    setSize() {}
+    hasFeature = mocks.hasFeature;
     onDeviceLost() {}
     onError() {}
-    async dispose() {}
+    dispose = mocks.disposeRenderer;
   },
 }));
 vi.mock('three-gpu-pathtracer/webgpu', () => ({
-  FSRUpscaler: class {},
+  FSRUpscaler: class { dispose = mocks.disposeUpscaler; },
   WebGPUPathTracer: class {
+    complete = false;
+    addEventListener() {}
+    setScene = mocks.setScene;
+    renderSample() {
+      mocks.renderSample(this.renderToCanvas);
+      this.complete = true;
+    }
     setDenoiser(denoiser) { this.denoiser = denoiser; }
-    dispose() {}
+    setUpscaler(upscaler) { this.upscaler = upscaler; }
+    dispose = mocks.disposeTracer;
   },
   OIDNDenoiser: class {
     constructor(options) { this.options = options; }
     addEventListener() {}
     dispatchEvent = vi.fn();
+    dispose = mocks.disposeDenoiser;
   },
 }));
 
@@ -36,7 +54,47 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+it('draws the finished frame to the canvas before capturing the PNG', async () => {
+  vi.stubGlobal('navigator', { gpu: {} });
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false })));
+  const png = new Blob([], { type: 'image/png' });
+  const capture = vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(callback => callback(png));
+  const scene = {};
+  const camera = {};
+  try {
+    const result = await renderRealisticExport(scene, camera, { samples: 10, bounces: 4 }, {
+      width: 16, height: 9,
+    }, vi.fn(), vi.fn());
+
+    expect(result).toBe(png);
+    expect(mocks.setScene).toHaveBeenCalledExactlyOnceWith(scene, camera);
+    expect(mocks.renderSample.mock.calls).toEqual([[false], [true]]);
+    expect(mocks.renderSample.mock.invocationCallOrder[1]).toBeLessThan(capture.mock.invocationCallOrder[0]);
+  } finally {
+    capture.mockRestore();
+  }
+});
+
+it('disposes the app-owned denoiser and upscaler exactly once', async () => {
+  mocks.hasFeature.mockReturnValue(false);
+  vi.stubGlobal('navigator', { gpu: {} });
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false })));
+  const pipeline = await createOidnRenderer(document.createElement('canvas'), {
+    samples: 10, bounces: 4, renderScale: .5,
+  }, vi.fn());
+
+  expect(pipeline.tracer.denoiser).toBeDefined();
+  expect(pipeline.tracer.upscaler).toBeDefined();
+  expect(pipeline.tracer.adaptiveFrameBudget).toBe(false);
+  await pipeline.dispose();
+  await pipeline.dispose();
+  for (const dispose of [mocks.disposeTracer, mocks.disposeDenoiser, mocks.disposeUpscaler, mocks.disposeRenderer]) {
+    expect(dispose).toHaveBeenCalledOnce();
+  }
+});
+
 it('downloads the guided weights early and transfers only the last export tile result', async () => {
+  mocks.hasFeature.mockReturnValue(true);
   const weights = new ArrayBuffer(16);
   const fetchWeights = vi.fn(async () => ({ ok: true, arrayBuffer: async () => weights }));
   vi.stubGlobal('navigator', { gpu: {} });
@@ -50,7 +108,7 @@ it('downloads the guided weights early and transfers only the last export tile r
 
   try {
     const { tracer } = pipeline;
-    expect(tracer).toMatchObject({ maxSamples: 48, maxBounces: 6, renderScale: 1 });
+    expect(tracer).toMatchObject({ adaptiveFrameBudget: true, maxSamples: 48, maxBounces: 6, renderScale: 1 });
     const oidn = tracer.denoiser;
     const { auxWeightsUrl, initUNetFromURL } = oidn.options;
     expect(fetchWeights).toHaveBeenCalledWith(auxWeightsUrl, { signal: expect.any(AbortSignal) });

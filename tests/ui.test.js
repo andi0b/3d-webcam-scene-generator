@@ -37,7 +37,9 @@ test('agent can discover and change studio settings', async () => {
   const view = render(App);
   await waitFor(() => expect(controls.update).toHaveBeenCalled());
   await fireEvent.click(view.getByRole('tab', { name: 'Light & view' }));
-  const entries = agent.snapshot().filter(entry => !entry.offPage && entry.component !== 'more');
+  const snapshot = agent.snapshot();
+  expect(snapshot.find(entry => entry.component === 'closed')?.closed).toContain('Camera');
+  const entries = snapshot.filter(entry => !entry.offPage && entry.component !== 'more' && entry.component !== 'closed');
   expect(entries.filter(entry => !entry.label)).toEqual([]);
   for (const label of ['Window view','Mood','Weather','Ceiling light','Desk lamp','Preview quality','Webcam noise','Person guide','Export quality','Export resolution']) expect(entries.map(entry => entry.label)).toContain(label);
   const result = await agent.act({ steps: [

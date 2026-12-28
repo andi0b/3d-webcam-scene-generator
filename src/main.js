@@ -19,13 +19,14 @@ export async function startStudio({ viewport, settings: initialSettings, onStatu
   renderer.toneMappingExposure = exposureMultiplier(settings.exposureEV);
   viewport.appendChild(renderer.domElement);
 
-  let dirty = true, cameraDirty = true, lightingDirty = true;
+  let sceneDirty = true, presentationDirty = false, cameraDirty = true, lightingDirty = true;
   let firstFrame = true, qualityStage = 0, qualityAt = Infinity, reflectionVersion = -1;
   let previousLighting, materialsDirty = false;
   let textureError;
   let deferredSettings;
   let automaticEV = 0, targetEV = 0, exposureAt = 0;
   let needsMetering = false, exposureReading;
+  let running = false, frameRequest, wakeTimer;
 
   const { scene, lighting, backdrop, ready, updateDecoration } = createRoom(
     import.meta.env.BASE_URL + 'assets/',
@@ -37,19 +38,35 @@ export async function startStudio({ viewport, settings: initialSettings, onStatu
         return;
       }
       materialsDirty = true;
+      requestFrame();
     },
     onArtworkError,
   );
   const camera = new THREE.PerspectiveCamera(48, 16 / 9, .1, 30);
-  const pipeline = createPipeline(renderer, scene, camera, lighting.rasterLights);
+  const pipeline = createPipeline(renderer, scene, camera, lighting.rasterLights, requestFrame);
   const photoreal = createPhotoreal(renderer, scene, camera, pipeline, onStatus, onExport, ready);
   photoreal.setNoise(settings.noise);
   const gl = renderer.getContext();
   const renderSize = new THREE.Vector2();
+  const debugCamera = import.meta.env.DEV
+    ? new URLSearchParams(location.search).get('debugCamera')?.split(',').map(Number)
+    : undefined;
+
+  function requestFrame(at = 0) {
+    if (!running || frameRequest !== undefined || photoreal.exporting || gl.isContextLost()) return;
+    clearTimeout(wakeTimer);
+    if (at === Infinity) return;
+    const delay = at - performance.now();
+    if (delay > 0) {
+      wakeTimer = setTimeout(requestFrame, delay);
+    } else {
+      frameRequest = requestAnimationFrame(renderFrame);
+    }
+  }
 
   function applyExposure() {
     renderer.toneMappingExposure = exposureMultiplier((settings.exposureEV ?? 0) + automaticEV);
-    dirty = true;
+    presentationDirty = true;
   }
 
   function adaptExposure(now) {
@@ -67,7 +84,9 @@ export async function startStudio({ viewport, settings: initialSettings, onStatu
     }).catch(error => {
       if (exposureReading === reading && !gl.isContextLost()) console.warn('Could not meter exposure', error);
     }).finally(() => {
-      if (exposureReading === reading) exposureReading = undefined;
+      if (exposureReading !== reading) return;
+      exposureReading = undefined;
+      if (needsMetering || automaticEV !== targetEV) requestFrame();
     });
   }
 
@@ -97,15 +116,12 @@ export async function startStudio({ viewport, settings: initialSettings, onStatu
     camera.lookAt(-.55 + x * .35, 1.7 + y, -2.8);
     camera.rotateOnWorldAxis(camera.up, -THREE.MathUtils.degToRad(pan));
     camera.rotateX(THREE.MathUtils.degToRad(tilt));
-    if (import.meta.env.DEV) {
-      const pos = new URLSearchParams(location.search).get('debugCamera')?.split(',').map(Number);
-      if (pos?.length === 6 && pos.every(Number.isFinite)) {
-        camera.position.set(...pos.slice(0, 3)); camera.lookAt(...pos.slice(3));
-      }
+    if (debugCamera?.length === 6 && debugCamera.every(Number.isFinite)) {
+      camera.position.set(...debugCamera.slice(0, 3)); camera.lookAt(...debugCamera.slice(3));
     }
     camera.updateProjectionMatrix();
     cameraDirty = false;
-    dirty = true;
+    sceneDirty = true;
     photoreal.invalidate('camera');
   }
 
@@ -118,7 +134,7 @@ export async function startStudio({ viewport, settings: initialSettings, onStatu
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
     pipeline.resize(width, height, renderer.getPixelRatio());
-    dirty = true;
+    sceneDirty = true;
   }
 
   function syncControls() {
@@ -128,15 +144,16 @@ export async function startStudio({ viewport, settings: initialSettings, onStatu
       if (!reflectionsChanged) pipeline.invalidateReflections();
       photoreal.invalidate('scene');
       materialsDirty = false;
-      dirty = true;
+      sceneDirty = true;
     }
-    dirty ||= reflectionsChanged;
+    sceneDirty ||= reflectionsChanged;
   }
 
   const resizeObserver = new ResizeObserver(() => {
     if (photoreal.exporting) return;
     resize();
     photoreal.invalidate('camera');
+    requestFrame();
   });
   resizeObserver.observe(viewport);
 
@@ -145,7 +162,8 @@ export async function startStudio({ viewport, settings: initialSettings, onStatu
     pipeline.resetReflections();
     lighting.invalidateShadows();
     renderer.shadowMap.needsUpdate = true;
-    dirty = true;
+    sceneDirty = true;
+    requestFrame();
   });
 
   updateDecoration(settings);
@@ -162,28 +180,30 @@ export async function startStudio({ viewport, settings: initialSettings, onStatu
     }
     pipeline.setEffects({ ambientOcclusion: qualityStage >= 2, antialiasing: qualityStage >= 3 });
     qualityAt = qualityStage < 3 ? now + 80 : Infinity;
-    dirty = true;
+    sceneDirty ||= qualityStage < 3;
+    presentationDirty = true;
+    if (qualityStage === 3) onRealisticReady();
   }
 
-  renderer.setAnimationLoop(now => {
+  function renderFrame(now) {
+    frameRequest = undefined;
     if (photoreal.exporting || gl.isContextLost()) return;
     syncControls();
-    if (!dirty && now >= qualityAt) refinePreview(now);
+    if (!sceneDirty && now >= qualityAt) refinePreview(now);
     if (pipeline.reflectionVersion !== reflectionVersion) {
       reflectionVersion = pipeline.reflectionVersion;
-      dirty = true;
+      sceneDirty = true;
     }
-    if (settings.autoExposure && dirty) needsMetering = true;
+    if (settings.autoExposure && sceneDirty) needsMetering = true;
     const measure = needsMetering && !exposureReading;
     if (settings.autoExposure) adaptExposure(now);
-    dirty ||= measure;
-    if (dirty) {
-      const reading = pipeline.render(measure);
+    if (sceneDirty || presentationDirty || measure) {
+      const reading = pipeline.render(measure, sceneDirty);
       if (reading) {
         needsMetering = false;
         meterExposure(reading);
       }
-      dirty = false;
+      sceneDirty = presentationDirty = false;
       if (firstFrame) {
         firstFrame = false;
         onStatus(textureError?.message ?? 'Fast preview');
@@ -191,13 +211,17 @@ export async function startStudio({ viewport, settings: initialSettings, onStatu
         qualityAt = now + 160;
       }
     } else if (qualityStage >= 3 && pipeline.advanceReflections()) {
+      requestFrame();
       return;
     }
-    if (qualityStage >= 3) {
-      onRealisticReady();
-      photoreal.frame();
-    }
-  });
+    if (qualityStage >= 3 && settings.realistic) photoreal.frame();
+    const reflectionAt = qualityStage >= 3 ? pipeline.reflectionAt : Infinity;
+    const adaptationAt = settings.autoExposure && automaticEV !== targetEV ? exposureAt : Infinity;
+    requestFrame(Math.min(qualityAt, reflectionAt, adaptationAt, settings.realistic ? 0 : Infinity));
+  }
+
+  running = true;
+  requestFrame();
 
   function update(next) {
     if (photoreal.exporting) {
@@ -211,7 +235,7 @@ export async function startStudio({ viewport, settings: initialSettings, onStatu
     const furnitureChanged = settings.chair !== next.chair || settings.rollup !== next.rollup;
     if (furnitureChanged || ['frame1Image', 'frame2Image', 'rollupImage'].some(key => settings[key] !== next[key])) updateDecoration(next);
     if (furnitureChanged) {
-      dirty = true;
+      sceneDirty = true;
       lighting.invalidateShadows();
       renderer.shadowMap.needsUpdate = true;
       photoreal.invalidate('visibility');
@@ -221,15 +245,16 @@ export async function startStudio({ viewport, settings: initialSettings, onStatu
     const exposureChanged = meterModeChanged || settings.exposureEV !== next.exposureEV;
     if (settings.realistic !== next.realistic) {
       photoreal.setEnabled(next.realistic);
-      dirty = true;
+      presentationDirty = true;
     }
     settings = { ...next };
     if (meterModeChanged) {
       exposureReading = undefined;
-      needsMetering = false;
+      needsMetering = settings.autoExposure;
       automaticEV = targetEV = 0;
     }
     if (exposureChanged) applyExposure();
+    if (sceneDirty || presentationDirty || cameraDirty || lightingDirty) requestFrame();
   }
 
   return {
@@ -244,13 +269,16 @@ export async function startStudio({ viewport, settings: initialSettings, onStatu
           update(next);
         }
         resize();
+        requestFrame();
       }
     },
     cancelExport() { photoreal.cancel(); },
     dispose() {
       exposureReading = undefined;
       resizeObserver.disconnect();
-      renderer.setAnimationLoop(null);
+      running = false;
+      clearTimeout(wakeTimer);
+      if (frameRequest !== undefined) cancelAnimationFrame(frameRequest);
       pipeline.dispose();
       renderer.dispose();
     },

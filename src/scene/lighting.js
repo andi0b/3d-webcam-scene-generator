@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { FLOOR_TOP } from '../camera-geometry.js';
 import {
   deskBulb2900K, light2700K, light2900K, light3500K, light4000K, light4600K, light4800K, light5300K, light5500K,
   light5800K, light6500K, light7500K, light8000K, light9500K, light11000K, light12000K,
@@ -53,7 +54,8 @@ export function createLighting(scene, { sideWindow, clerestory, ceiling, deskLam
   wallBounceLight.position.set(.2, 2, 2.85);
   const floorBounceLight = new THREE.RectAreaLight(light4800K, 0, 5.8, 4.4);
   wallBounceLight.userData.previewOnly = floorBounceLight.userData.previewOnly = true;
-  floorBounceLight.position.set(.2, .035, -.2);
+  // Keep the one-sided emitter below the boards so it lights legs down to floor level.
+  floorBounceLight.position.set(.2, FLOOR_TOP - .005, -.2);
   floorBounceLight.rotation.x = Math.PI / 2;
   scene.add(sun, sun.target, fill, wallBounceLight, floorBounceLight);
   const exteriorLight = sideWindow.exteriorLight;

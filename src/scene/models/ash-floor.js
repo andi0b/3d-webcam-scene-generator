@@ -9,15 +9,27 @@ export function createAshFloor(loadSurface) {
   loadSurface(material, 'white-ash.webp', .5, [185, 167, 143]);
   const positions = [], uvs = [], indices = [];
   const random = randomSource(8619);
+  const jointRandom = randomSource(1937);
   const width = .283, bevel = .0015;
   const grainWidth = .10, margin = .012;
+  const minZ = -3, maxZ = 3;
+  const boardLength = 1.5, minimumOffcut = .28;
+  const jointVariation = .075;
+  const minimumPhaseShift = .35 + 2 * jointVariation;
+  let jointOffset = 0;
   for (let row = 0; row < 25; row++) {
     const centerX = -3.24 + row * .285;
-    let z = -3;
-    let length = .45 + random() * 1.05;
-    while (z < 3) {
-      const remaining = 3 - z;
-      const depth = remaining - length < .28 ? remaining : length;
+    // Reserve room for variation on both rows so adjacent joints stay
+    // at least 35 cm apart, even across the end of the board-length cycle.
+    const phaseShift = minimumPhaseShift + jointRandom() * (boardLength - 2 * minimumPhaseShift);
+    jointOffset = (jointOffset + phaseShift) % boardLength;
+    let z = minZ;
+    for (let joint = 0; z < maxZ; joint++) {
+      const variation = (jointRandom() * 2 - 1) * jointVariation;
+      const jointZ = minZ + jointOffset + joint * boardLength + variation;
+      if (jointZ < minZ + minimumOffcut) continue;
+      const endZ = jointZ > maxZ - minimumOffcut ? maxZ : jointZ;
+      const depth = endZ - z;
       const grainLength = depth / 2.1;
       const uStart = margin + random() * (1 - grainWidth - 2 * margin);
       const vStart = margin + random() * (1 - grainLength - 2 * margin);
@@ -47,8 +59,7 @@ export function createAshFloor(loadSurface) {
         const next = (edge + 1) % 4;
         quad([top[edge], rim[edge], rim[next], top[next]]);
       }
-      z += depth;
-      length = 1.23 + random() * .49;
+      z = endZ;
     }
   }
   const geometry = new THREE.BufferGeometry();

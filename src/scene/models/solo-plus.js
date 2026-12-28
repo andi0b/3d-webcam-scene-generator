@@ -130,7 +130,7 @@ export function createSoloPlus(birch = createBirchFinish()) {
       chair.add(pin);
     }
 
-    // The top perimeter is 568 × 438 mm, matching the upholstery.
+    // The side rails overlap the lower edge of the inset cushion.
     sideFrame(stool,sign*.267,[
       [-.252,.001],[-.218,.365],[.218,.365],[.252,.001],
       [.217,.001],[.186,.329],[-.186,.329],[-.217,.001]
@@ -143,7 +143,9 @@ export function createSoloPlus(birch = createBirchFinish()) {
   }
   cushion(chair,fabric,welt,.595,.567,.072,.009,(x,y,z) =>
     new THREE.Vector3(x, .373 + y*.991 + z*.13, .078 + z*.991 - y*.13));
-  cushion(stool,fabric,welt,.568,.438,.058,.007,(x,y,z) => new THREE.Vector3(x,.395+y,z));
+  // Fit the cushion and its welt inside the 500 mm gap between the rails.
+  // The rolled ends extend beyond the frame along the front–back axis.
+  cushion(stool,fabric,welt,.494,.520,.058,.007,(x,y,z) => new THREE.Vector3(x,.374+y,z));
   cushion(chair,fabric,welt,.598,.545,.059,.006,(x,y,z) => {
     const s = .2725 - z;
     const bend = s - .274;

@@ -8,7 +8,7 @@ import { ExposureMeter } from './exposure-meter.js';
 
 const reflectionDelay = 160;
 
-export function createPipeline(renderer, scene, camera, rasterLights) {
+export function createPipeline(renderer, scene, camera, rasterLights, onReflectionsReady) {
   const previewCube = new THREE.WebGLCubeRenderTarget(64, { type: THREE.HalfFloatType });
   const reflectionCamera = new THREE.CubeCamera(.1, camera.far, previewCube);
   reflectionCamera.position.set(-.5, 1.35, -1.35);
@@ -25,16 +25,19 @@ export function createPipeline(renderer, scene, camera, rasterLights) {
 
   const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType }));
   let pixelRatio = renderer.getPixelRatio();
-  composer.addPass(new RenderPass(scene, camera));
+  const scenePass = new RenderPass(scene, camera);
+  composer.addPass(scenePass);
   const ao = new SSAOPass(scene, camera, 1, 1, 32);
   ao.kernelRadius = .065;
   ao.minDistance = .00015;
   ao.maxDistance = .003;
-  ao.enabled = false;
+  let ambientOcclusion = false;
   composer.addPass(ao);
   const exposureMeter = new ExposureMeter();
   composer.addPass(exposureMeter);
-  composer.addPass(new OutputPass());
+  const output = new OutputPass();
+  output.needsSwap = false;
+  composer.addPass(output);
   const smaa = new SMAAPass();
   smaa.enabled = false;
   composer.addPass(smaa);
@@ -106,24 +109,33 @@ export function createPipeline(renderer, scene, camera, rasterLights) {
         environmentReady = true;
         preparingEnvironment = false;
         if (version === previewVersion) publishedVersion = version;
+        onReflectionsReady();
       }).catch(error => {
         if (generation !== contextGeneration) return;
         preparingEnvironment = false;
         if (version === previewVersion) reflectionRefreshAt = Infinity;
         console.warn('Could not prepare preview reflections', error);
+        onReflectionsReady();
       });
       return;
     }
     publishedVersion = version;
   }
 
-  function render(meterExposure = false) {
+  function render(meterExposure = false, redrawScene = true) {
+    scenePass.enabled = redrawScene;
+    ao.enabled = redrawScene && ambientOcclusion;
+    exposureMeter.enabled = meterExposure;
+    if (!redrawScene) {
+      composer.render();
+      return meterExposure ? exposureMeter.reading : undefined;
+    }
+
     // Keep the last complete map while the next set of cube faces is captured.
     const environment = publishedVersion >= 0 ? previewEnvironment : null;
     withRasterLights(() => withSceneEnvironment(environment?.texture ?? null, environment ? .75 : 0, () => {
       ao.ssaoMaterial.uniforms.cameraProjectionMatrix.value.copy(camera.projectionMatrix);
       ao.ssaoMaterial.uniforms.cameraInverseProjectionMatrix.value.copy(camera.projectionMatrixInverse);
-      exposureMeter.enabled = meterExposure;
       composer.render();
     }));
     return meterExposure ? exposureMeter.reading : undefined;
@@ -134,6 +146,9 @@ export function createPipeline(renderer, scene, camera, rasterLights) {
       return { normal: ao.normalRenderTarget.texture, depth: ao.normalRenderTarget.depthTexture, color: composer.readBuffer.texture };
     },
     get reflectionVersion() { return publishedVersion; },
+    get reflectionAt() {
+      return publishedVersion === previewVersion || preparingEnvironment ? Infinity : reflectionRefreshAt;
+    },
     compile,
     invalidateReflections({ immediate = false } = {}) {
       previewVersion++;
@@ -141,7 +156,7 @@ export function createPipeline(renderer, scene, camera, rasterLights) {
       reflectionRefreshAt = immediate ? 0 : performance.now() + reflectionDelay;
     },
     advanceReflections() {
-      if (publishedVersion === previewVersion || preparingEnvironment || performance.now() < reflectionRefreshAt) return false;
+      if (performance.now() < this.reflectionAt) return false;
       if (face < reflectionCamera.children.length) captureFace();
       else filterPreview();
       return true;
@@ -157,9 +172,12 @@ export function createPipeline(renderer, scene, camera, rasterLights) {
       pmrem = new THREE.PMREMGenerator(renderer);
       this.invalidateReflections();
     },
-    setEffects({ ambientOcclusion, antialiasing }) {
-      ao.enabled = ambientOcclusion;
+    setEffects({ ambientOcclusion: enableAO, antialiasing }) {
+      ambientOcclusion = enableAO;
       smaa.enabled = antialiasing;
+      // Output to screen leaves HDR in readBuffer. With SMAA the two swaps
+      // cancel, so readBuffer still holds HDR for exposure and denoising.
+      output.needsSwap = antialiasing;
     },
     resize(w, h, ratio) {
       if (pixelRatio !== ratio) {

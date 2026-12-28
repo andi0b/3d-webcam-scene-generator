@@ -49,7 +49,7 @@ export function createGuidedDenoiser(renderer, preview, camera) {
       filter.dispose();
       output.dispose();
     },
-    render(texture,width,height,{passes=5,preserveEdges=false}={}) {
+    filter(texture,width,height,{passes=5,preserveEdges=false}={}) {
       const previous=renderer.getRenderTarget();
       try{
         let input=texture;
@@ -66,8 +66,17 @@ export function createGuidedDenoiser(renderer, preview, camera) {
             renderer.setRenderTarget(target);filter.render(renderer);input=target.texture;
           }
         }
-        renderer.setRenderTarget(null);output.material.map=input;output.render(renderer);
+        output.material.map=input;
       }finally{renderer.setRenderTarget(previous);}
+    },
+    present() {
+      const previous = renderer.getRenderTarget();
+      try {
+        renderer.setRenderTarget(null);
+        output.render(renderer);
+      } finally {
+        renderer.setRenderTarget(previous);
+      }
     },
   };
 }

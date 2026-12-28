@@ -38,6 +38,9 @@ export async function createOidnPreview(fastCanvas, scene, camera, settings, rep
   }
 
   return {
+    needsFrame(exposure) {
+      return rendering || (tracer.renderToCanvas && renderer.toneMappingExposure !== exposure);
+    },
     sync({ materialsChanged, lightsChanged, visibilityChanged }) {
       if (failure) throw failure;
       const { width, height } = fastCanvas;

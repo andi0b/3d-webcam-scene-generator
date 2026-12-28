@@ -44,7 +44,7 @@ export async function startStudio({ viewport, settings: initialSettings, onStatu
   );
   const camera = new THREE.PerspectiveCamera(48, 16 / 9, .1, 30);
   const pipeline = createPipeline(renderer, scene, camera, lighting.rasterLights, requestFrame);
-  const photoreal = createPhotoreal(renderer, scene, camera, pipeline, onStatus, onExport, ready);
+  const photoreal = createPhotoreal(renderer, scene, camera, pipeline, onStatus, onExport, ready, requestFrame);
   photoreal.setNoise(settings.noise);
   const gl = renderer.getContext();
   const renderSize = new THREE.Vector2();
@@ -217,7 +217,8 @@ export async function startStudio({ viewport, settings: initialSettings, onStatu
     if (qualityStage >= 3 && settings.realistic) photoreal.frame();
     const reflectionAt = qualityStage >= 3 ? pipeline.reflectionAt : Infinity;
     const adaptationAt = settings.autoExposure && automaticEV !== targetEV ? exposureAt : Infinity;
-    requestFrame(Math.min(qualityAt, reflectionAt, adaptationAt, settings.realistic ? 0 : Infinity));
+    const realisticAt = qualityStage >= 3 ? photoreal.nextFrameAt : Infinity;
+    requestFrame(Math.min(qualityAt, reflectionAt, adaptationAt, realisticAt));
   }
 
   running = true;

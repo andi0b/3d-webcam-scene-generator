@@ -14,8 +14,9 @@ export const EXPORT_PRESETS = {
 };
 
 const exportCancelled = Symbol('export cancelled');
+const previewSettleDelay = 200;
 
-export function createPhotoreal(renderer, scene, camera, preview, report, reportExport, texturesReady) {
+export function createPhotoreal(renderer, scene, camera, preview, report, reportExport, texturesReady, requestFrame) {
   const gl = renderer.getContext();
   let tracer, denoiser, oidnPreview, library, starting;
   let webGpuUnavailable = false;
@@ -23,12 +24,13 @@ export function createPhotoreal(renderer, scene, camera, preview, report, report
   let cancelPreparation;
   let pending = true, materialsChanged = true, lightsChanged = true, changed = performance.now();
   let visibilityChanged = false;
-  let presentedExposure;
+  let presentedExposure, filteredReflectionVersion;
   let contextGeneration = 0;
   let noise = 'none', frameCanvas, frameContext, cleanFrame;
 
   function updateFrame() {
-    if (!cleanFrame) return;
+    if (!frameCanvas || frameCanvas.hidden || (!cleanFrame && noise === 'none')) return;
+    cleanFrame ??= frameContext.getImageData(0, 0, frameCanvas.width, frameCanvas.height);
     const frame = noise === 'none' ? cleanFrame : frameContext.createImageData(cleanFrame);
     if (frame !== cleanFrame) {
       frame.data.set(cleanFrame.data);
@@ -40,7 +42,7 @@ export function createPhotoreal(renderer, scene, camera, preview, report, report
   function showFrame(source) {
     if (!frameCanvas) {
       const canvas = document.createElement('canvas');
-      frameContext = canvas.getContext('2d', { alpha: false, willReadFrequently: true });
+      frameContext = canvas.getContext('2d', { alpha: false });
       if (!frameContext) throw new Error('The browser could not capture the realistic preview.');
       frameCanvas = canvas;
       frameCanvas.className = 'realistic-preview';
@@ -54,9 +56,9 @@ export function createPhotoreal(renderer, scene, camera, preview, report, report
     }
     // Capture the finished GPU frame before the browser presents or clears it.
     frameContext.drawImage(source, 0, 0);
-    cleanFrame = frameContext.getImageData(0, 0, width, height);
-    if (noise !== 'none') updateFrame();
+    cleanFrame = undefined;
     frameCanvas.hidden = false;
+    if (noise !== 'none') updateFrame();
   }
 
   function hideFrame() {
@@ -64,7 +66,7 @@ export function createPhotoreal(renderer, scene, camera, preview, report, report
     cleanFrame = undefined;
   }
 
-function checkPreviewContext(generation) {
+  function checkPreviewContext(generation) {
     if (generation !== contextGeneration || gl.isContextLost()) {
       throw new Error('The WebGL preview context was lost.');
     }
@@ -87,6 +89,7 @@ function checkPreviewContext(generation) {
     denoiser?.dispose();
     tracer?.dispose();
     denoiser = tracer = null;
+    filteredReflectionVersion = undefined;
   }
 
   function start() {
@@ -137,7 +140,10 @@ function checkPreviewContext(generation) {
         if (generation === contextGeneration) releaseTracer();
         throw error;
       } finally {
-        if (generation === contextGeneration) starting = null;
+        if (generation === contextGeneration) {
+          starting = null;
+          requestFrame();
+        }
       }
     })();
     return starting;
@@ -190,6 +196,15 @@ function checkPreviewContext(generation) {
 
   return {
     get exporting() { return exporting; },
+    get nextFrameAt() {
+      if (!enabled || failed || exporting || starting || gl.isContextLost()) return Infinity;
+      if (pending || (!tracer && !oidnPreview)) return changed + previewSettleDelay;
+      const exposure = renderer.toneMappingExposure;
+      const active = oidnPreview
+        ? oidnPreview.needsFrame(exposure)
+        : tracer.samples < PREVIEW_SETTINGS.samples || presentedExposure !== exposure;
+      return active ? changed + previewSettleDelay : Infinity;
+    },
     cancel() {
       cancelled = true;
       cancelPreparation?.(exportCancelled);
@@ -221,7 +236,7 @@ function checkPreviewContext(generation) {
       changed = performance.now();
     },
     frame() {
-      if (!enabled || failed || exporting || gl.isContextLost() || performance.now() - changed < 200) return;
+      if (performance.now() < this.nextFrameAt) return;
       const generation = contextGeneration;
       if (!tracer && !oidnPreview) {
         if (!starting) start().catch(error => previewFailed(error, generation));
@@ -244,7 +259,11 @@ function checkPreviewContext(generation) {
         if (!refining && presentedExposure === renderer.toneMappingExposure) return;
         if (refining) tracer.renderSample();
         if (tracer.samples >= PREVIEW_SETTINGS.samples) {
-          denoiser.render(tracer.target.texture, tracer.target.width, tracer.target.height);
+          if (refining || filteredReflectionVersion !== preview.reflectionVersion) {
+            denoiser.filter(tracer.target.texture, tracer.target.width, tracer.target.height);
+            filteredReflectionVersion = preview.reflectionVersion;
+          }
+          denoiser.present();
           showFrame(renderer.domElement);
           presentedExposure = renderer.toneMappingExposure;
           report('WebGL realistic preview ready · export adds detail');

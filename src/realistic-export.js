@@ -11,16 +11,18 @@ export const EXPORT_SIZES = {
 
 const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
 
-export async function createOidnRenderer(canvas, settings, onFailure, checkCancelled = () => {}) {
+export async function createOidnRenderer(canvas, settings, onFailure, { checkCancelled = () => {}, exporting = false } = {}) {
   if (!navigator.gpu) {
     throw new Error('Realistic lighting requires WebGPU. Open Roomlight on localhost or HTTPS in a browser with WebGPU enabled.');
   }
 
-  const [{ WebGPURenderer, ACESFilmicToneMapping }, { WebGPUPathTracer, OIDNDenoiser, FSRUpscaler }, { initUNetFromURL }] =
+  const [{ WebGPURenderer, ACESFilmicToneMapping }, { WebGPUPathTracer, OIDNDenoiser, FSRUpscaler }, { initUNetFromBuffer, initUNetFromURL }] =
     await Promise.all([import('three/webgpu'), import('three-gpu-pathtracer/webgpu'), import('oidn-webgpu')]);
   checkCancelled();
 
   const renderer = new WebGPURenderer({ canvas, alpha: false, antialias: false, trackTimestamp: true });
+  const weightDownload = new AbortController();
+  let auxWeights;
   let tracer, denoiser, initialized = false, disposed = false, failure;
   const onDeviceLost = renderer.onDeviceLost.bind(renderer);
   const onError = renderer.onError.bind(renderer);
@@ -43,6 +45,7 @@ export async function createOidnRenderer(canvas, settings, onFailure, checkCance
   async function dispose() {
     if (disposed) return;
     disposed = true;
+    if (auxWeights) weightDownload.abort();
     try {
       tracer?.dispose();
       denoiser?.dispose();
@@ -74,12 +77,42 @@ export async function createOidnRenderer(canvas, settings, onFailure, checkCance
     tracer.renderToCanvas = false;
 
     const weights = `${import.meta.env.BASE_URL}assets/oidn/`;
-    denoiser = new OIDNDenoiser({
-      initUNetFromURL,
-      auxWeightsUrl: `${weights}rt_hdr_alb_nrm.tza`,
+    const auxWeightsUrl = `${weights}rt_hdr_alb_nrm.tza`;
+    // Download the guided model while the tracer builds and samples the scene.
+    auxWeights = fetch(auxWeightsUrl, { signal: weightDownload.signal })
+      .then(response => response.ok ? response.arrayBuffer() : undefined)
+      .catch(() => undefined);
+    const oidn = new OIDNDenoiser({
+      async initUNetFromURL(url, backend, options) {
+        let data;
+        if (url === auxWeightsUrl && auxWeights) {
+          const download = auxWeights;
+          auxWeights = null;
+          data = await download;
+        }
+        const unet = await (data ? initUNetFromBuffer(data, backend, options) : initUNetFromURL(url, backend, options));
+        if (!exporting) return unet;
+        return {
+          tileExecute({ progress, ...input }) {
+            return unet.tileExecute({
+              ...input,
+              scheduling: 'event-loop',
+              progress(output, tileData, tile, index, count) {
+                // Export displays only the finished image. Copy the full buffer
+                // to a texture once, while still reporting intermediate tiles.
+                if (index + 1 === count) return progress(output, tileData, tile, index, count);
+                oidn.dispatchEvent({ type: 'progress', progress: (index + 1) / count });
+              },
+            });
+          },
+          dispose() { unet.dispose(); },
+        };
+      },
+      auxWeightsUrl,
       colorWeightsUrl: `${weights}rt_hdr.tza`,
       maxTileSize: 256,
     });
+    denoiser = oidn;
     denoiser.addEventListener('error', ({ error }) => {
       fail(new Error(`Open Image Denoise failed: ${error.message || error}`));
     });
@@ -107,7 +140,7 @@ export async function renderRealisticExport(scene, camera, settings, { width, he
   }
   try {
     report({ stage: 'preparing' });
-    pipeline = await createOidnRenderer(canvas, settings, error => { failure = error; }, checkCancelled);
+    pipeline = await createOidnRenderer(canvas, settings, error => { failure = error; }, { checkCancelled, exporting: true });
     checkActive();
     const { renderer, tracer } = pipeline;
     renderer.setSize(width, height, false);

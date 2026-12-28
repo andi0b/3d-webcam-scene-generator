@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { SSAOPass } from 'three/addons/postprocessing/SSAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import { ExposureMeter } from './exposure-meter.js';
@@ -27,12 +26,6 @@ export function createPipeline(renderer, scene, camera, rasterLights, onReflecti
   let pixelRatio = renderer.getPixelRatio();
   const scenePass = new RenderPass(scene, camera);
   composer.addPass(scenePass);
-  const ao = new SSAOPass(scene, camera, 1, 1, 32);
-  ao.kernelRadius = .065;
-  ao.minDistance = .00015;
-  ao.maxDistance = .003;
-  let ambientOcclusion = false;
-  composer.addPass(ao);
   const exposureMeter = new ExposureMeter();
   composer.addPass(exposureMeter);
   const output = new OutputPass();
@@ -124,7 +117,6 @@ export function createPipeline(renderer, scene, camera, rasterLights, onReflecti
 
   function render(meterExposure = false, redrawScene = true) {
     scenePass.enabled = redrawScene;
-    ao.enabled = redrawScene && ambientOcclusion;
     exposureMeter.enabled = meterExposure;
     if (!redrawScene) {
       composer.render();
@@ -133,11 +125,7 @@ export function createPipeline(renderer, scene, camera, rasterLights, onReflecti
 
     // Keep the last complete map while the next set of cube faces is captured.
     const environment = publishedVersion >= 0 ? previewEnvironment : null;
-    withRasterLights(() => withSceneEnvironment(environment?.texture ?? null, environment ? .75 : 0, () => {
-      ao.ssaoMaterial.uniforms.cameraProjectionMatrix.value.copy(camera.projectionMatrix);
-      ao.ssaoMaterial.uniforms.cameraInverseProjectionMatrix.value.copy(camera.projectionMatrixInverse);
-      composer.render();
-    }));
+    withRasterLights(() => withSceneEnvironment(environment?.texture ?? null, environment ? .75 : 0, () => composer.render()));
     return meterExposure ? exposureMeter.reading : undefined;
   }
 
@@ -169,12 +157,11 @@ export function createPipeline(renderer, scene, camera, rasterLights, onReflecti
       pmrem = new THREE.PMREMGenerator(renderer);
       this.invalidateReflections();
     },
-    setEffects({ ambientOcclusion: enableAO, antialiasing }) {
-      ambientOcclusion = enableAO;
-      smaa.enabled = antialiasing;
+    enableAntialiasing() {
+      smaa.enabled = true;
       // Output to screen leaves HDR in readBuffer. With SMAA the two swaps
       // cancel, so readBuffer still holds HDR for exposure.
-      output.needsSwap = antialiasing;
+      output.needsSwap = true;
     },
     resize(w, h, ratio) {
       if (pixelRatio !== ratio) {

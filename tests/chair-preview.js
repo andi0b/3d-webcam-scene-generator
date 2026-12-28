@@ -62,7 +62,7 @@ lighting.onclick=async()=>{
     const [{ WebGPURenderer }, { WebGPUPathTracer }, { GradientEquirectTexture }] = await Promise.all([
       import('three/webgpu'), import('three-gpu-pathtracer/webgpu'), import('three-gpu-pathtracer'),
     ]);
-    gpuRenderer=new WebGPURenderer({ antialias:false, trackTimestamp:true });
+    gpuRenderer=new WebGPURenderer({ antialias:false });
     await gpuRenderer.init();
     if(!gpuRenderer.backend.isWebGPUBackend)throw new Error('Unable to initialize WebGPU.');
     gpuRenderer.setSize(innerWidth,innerHeight);

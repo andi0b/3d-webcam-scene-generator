@@ -19,7 +19,7 @@ export async function createOidnRenderer(canvas, settings, onFailure, { checkCan
     await Promise.all([import('three/webgpu'), import('three-gpu-pathtracer/webgpu'), import('oidn-webgpu')]);
   checkCancelled();
 
-  const renderer = new WebGPURenderer({ canvas, alpha: false, antialias: false, trackTimestamp: true });
+  const renderer = new WebGPURenderer({ canvas, alpha: false, antialias: false });
   const weightDownload = new AbortController();
   let auxWeights;
   let tracer, denoiser, upscaler, initialized = false, disposed = false, failure;
@@ -73,7 +73,6 @@ export async function createOidnRenderer(canvas, settings, onFailure, { checkCan
     renderer.toneMappingExposure = settings.exposure ?? exposureMultiplier();
 
     tracer = new WebGPUPathTracer(renderer);
-    // Three.js disables timestamp tracking when the device lacks this feature.
     tracer.adaptiveFrameBudget = renderer.hasFeature('timestamp-query');
     tracer.renderScale = settings.renderScale ?? 1;
     tracer.maxSamples = settings.samples;

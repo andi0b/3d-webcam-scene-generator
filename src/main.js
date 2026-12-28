@@ -179,7 +179,7 @@ export async function startStudio({ viewport, settings: initialSettings, onStatu
       renderer.setPixelRatio(Math.min(devicePixelRatio, 1));
       resize();
     }
-    pipeline.setEffects({ ambientOcclusion: qualityStage >= 2, antialiasing: qualityStage >= 3 });
+    if (qualityStage === 3) pipeline.enableAntialiasing();
     qualityAt = qualityStage < 3 ? now + 80 : Infinity;
     sceneDirty ||= qualityStage < 3;
     presentationDirty = true;

@@ -19,7 +19,7 @@
     "@ui-sdk/svelte": "^0.1.0-beta.10",
     "oidn-webgpu": "0.6.0",
     "svelte": "^5.58.0",
-    "three": "0.187.0",
+    "three": "0.188.0",
     "three-gpu-pathtracer": "0.0.31",
     "three-mesh-bvh": "0.10.1"
   },

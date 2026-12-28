@@ -208,9 +208,10 @@ export async function startStudio({ viewport, settings: initialSettings, onStatu
     const cameraKeys = ['horizontal', 'height', 'pan', 'tilt', 'zoom'];
     lightingDirty ||= lightingKeys.some(key => settings[key] !== next[key]);
     cameraDirty ||= cameraKeys.some(key => settings[key] !== next[key]);
-    const rollupChanged = settings.rollup !== next.rollup;
-    if (rollupChanged || ['frame1Image', 'frame2Image', 'rollupImage'].some(key => settings[key] !== next[key])) updateDecoration(next);
-    if (rollupChanged) {
+    const furnitureChanged = settings.chair !== next.chair || settings.rollup !== next.rollup;
+    if (furnitureChanged || ['frame1Image', 'frame2Image', 'rollupImage'].some(key => settings[key] !== next[key])) updateDecoration(next);
+    if (furnitureChanged) {
+      dirty = true;
       lighting.invalidateShadows();
       renderer.shadowMap.needsUpdate = true;
       photoreal.invalidate('visibility');

@@ -12,6 +12,7 @@ import { createDeskLamp } from './models/desk-lamp.js';
 import { createMountainRelief } from './models/mountain-relief.js';
 import { createOutdoorBranches } from './models/outdoor-branches.js';
 import { createPlant } from './models/plant.js';
+import { createSoloPlus } from './models/solo-plus.js';
 import { createReadingChair } from './models/reading-chair.js';
 import { createReadingTable } from './models/reading-table.js';
 import { createRollup } from './models/rollup.js';
@@ -130,6 +131,12 @@ export function createRoom(assets, anisotropy, onTextureChanged, onArtworkError)
   chair.updateMatrixWorld(true);
   chair.position.set(-1.748, FLOOR_TOP - new THREE.Box3().setFromObject(runner).min.y, -1.688);
   chair.rotation.y = .40 + Math.PI / 6;
+  const solo = createSoloPlus(birch);
+  solo.scale.setScalar(1.656);
+  solo.position.set(chair.position.x, FLOOR_TOP, chair.position.z);
+  solo.rotation.y = chair.rotation.y;
+  solo.visible = false;
+  scene.add(solo);
   const readingTable = createReadingTable(wood);
   // Set the table between the seated person's left arm and the back wall.
   readingTable.position.set(-.95, 0, -2.54);
@@ -210,6 +217,8 @@ export function createRoom(assets, anisotropy, onTextureChanged, onArtworkError)
     });
   }
   function updateDecoration(settings) {
+    solo.visible = settings.chair === 'solo';
+    chair.visible = !solo.visible;
     rollup.visible = settings.rollup !== 'absent';
     rollup.userData.extended.visible = settings.rollup === 'extended';
     [settings.frame1Image, settings.frame2Image, settings.rollupImage].forEach((url, i) => setImage(i, url));

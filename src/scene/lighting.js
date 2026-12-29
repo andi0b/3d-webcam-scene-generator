@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { FLOOR_TOP } from '../camera-geometry.js';
+import { setDeskLampPowered } from './desk-lamp-lighting.js';
 import {
-  deskBulb2900K, light2700K, light2900K, light3500K, light4000K, light4600K, light4800K, light5300K, light5500K,
+  light2700K, light2900K, light3500K, light4000K, light4600K, light4800K, light5300K, light5500K,
   light5800K, light6500K, light7500K, light8000K, light9500K, light11000K, light12000K,
 } from './light-colors.js';
 
@@ -61,7 +62,8 @@ export function createLighting(scene, { sideWindow, clerestory, ceiling, deskLam
   scene.add(sun, sun.target, fill, wallBounceLight, floorBounceLight);
   const exteriorLight = sideWindow.exteriorLight;
   const shadowLights = [ceiling.light, sun, exteriorLight];
-  const sceneLights = [...shadowLights, clerestory.light, deskLamp.light, shelfLamp.light, shelfWash, fill];
+  const deskLights = deskLamp.variants.flatMap(({ light, extraLights = [] }) => [light, ...extraLights.map(extra => extra.light)]);
+  const sceneLights = [...shadowLights, clerestory.light, ...deskLights, shelfLamp.light, shelfWash, fill];
   const rasterLights = [...sceneLights, wallBounceLight, floorBounceLight];
 
   return {
@@ -105,13 +107,16 @@ export function createLighting(scene, { sideWindow, clerestory, ceiling, deskLam
       clerestory.glass.emissiveIntensity = clerestory.light.intensity * .18;
       backdrop.material.emissiveIntensity = outside ? (conditions.backdrop ?? conditions.diffuse) : 0;
 
-      deskLamp.light.intensity = deskOn ? 75 : 0;
+      let deskIntensity = 0;
+      for (const variant of deskLamp.variants) {
+        deskIntensity += setDeskLampPowered(variant, deskOn && variant === deskLamp.active);
+      }
       shelfLamp.light.intensity = shelfOn ? 5 : 0;
       shelfWash.intensity = shelfOn ? 8 : 0;
       fill.intensity = fillOn ? (isNight ? .12 : .8) : 0;
       // Weight the scene's light sources by their contribution to broad room illumination.
       const bounceIntensity = .16 * sun.intensity + .023 * exteriorLight.intensity
-        + .018 * ceiling.light.intensity + .002 * deskLamp.light.intensity
+        + .018 * ceiling.light.intensity + .002 * deskIntensity
         + .012 * shelfWash.intensity + .075 * fill.intensity;
       wallBounceLight.intensity = .60 * bounceIntensity;
       floorBounceLight.intensity = .30 * bounceIntensity;
@@ -119,8 +124,6 @@ export function createLighting(scene, { sideWindow, clerestory, ceiling, deskLam
       for (const light of sceneLights) {
         light.visible = light.intensity > 0;
       }
-      deskLamp.bulb.color.set(deskOn ? deskBulb2900K : '#77716b');
-      deskLamp.bulb.emissiveIntensity = deskOn ? 1.5 : 0;
       shelfLamp.globe.color.set(shelfOn ? light2700K : '#8b8174');
       shelfLamp.globe.emissiveIntensity = shelfOn ? 1.5 : 0;
     },

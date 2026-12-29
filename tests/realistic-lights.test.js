@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import * as THREE from 'three';
 import { getLights } from 'three-gpu-pathtracer/src/core/utils/sceneUpdateUtils.js';
 import { createLighting } from '../src/scene/lighting.js';
+import { createHaloLamp } from '../src/scene/models/halo-lamp.js';
 
 it('uses increasing diffuse light for night weather and preserves the daylight progression', () => {
   const scene = new THREE.Scene();
@@ -13,7 +14,7 @@ it('uses increasing diffuse light for night weather and preserves the daylight p
     clerestory,
     backdrop,
     ceiling: { light: new THREE.SpotLight(), bounce: new THREE.RectAreaLight(), diffuser: new THREE.MeshStandardMaterial() },
-    deskLamp: { light: new THREE.PointLight(), bulb: new THREE.MeshStandardMaterial() },
+    deskLamp: { variants: [{ light: new THREE.PointLight(), bulb: new THREE.MeshStandardMaterial() }], active: null },
     shelfLamp: { light: new THREE.PointLight(), globe: new THREE.MeshStandardMaterial() },
     shelfWash: new THREE.RectAreaLight(),
   });
@@ -48,4 +49,46 @@ it('uses increasing diffuse light for night weather and preserves the daylight p
   expect(getLights(scene)).not.toContain(wallBounce);
   expect(getLights(scene)).not.toContain(floorBounce);
   expect(sample('night', 'foggy', false)).toEqual({ direct: 0, indirect: 0, backdrop: 0 });
+});
+
+it('powers both Halo strips and exposes the uplight only while Halo is active and on', () => {
+  const scene = new THREE.Scene();
+  const halo = createHaloLamp();
+  const { light: uplight } = halo.extraLights[0];
+  const upperStrip = halo.bulbs[0].material;
+  const otherLamp = { light: new THREE.RectAreaLight(), bulb: new THREE.MeshStandardMaterial() };
+  const deskLamp = { variants: [halo, otherLamp], active: halo };
+  scene.add(halo.group, otherLamp.light);
+  const lighting = createLighting(scene, {
+    deskLamp,
+    sideWindow: { exteriorLight: new THREE.SpotLight() },
+    clerestory: { light: new THREE.RectAreaLight(), glass: new THREE.MeshStandardMaterial() },
+    backdrop: { material: new THREE.MeshStandardMaterial() },
+    ceiling: { light: new THREE.SpotLight(), bounce: new THREE.RectAreaLight(), diffuser: new THREE.MeshStandardMaterial() },
+    shelfLamp: { light: new THREE.PointLight(), globe: new THREE.MeshStandardMaterial() },
+    shelfWash: new THREE.RectAreaLight(),
+  });
+  const update = deskOn => lighting.update({ mood: 'night', weather: 'sunny', ceilingMode: 'off', outside: false, deskOn, shelfOn: false, fillOn: false });
+  expect(lighting.rasterLights).toContain(uplight);
+  expect(uplight.getWorldDirection(new THREE.Vector3()).y).toBeLessThan(-.9); // Emits along local -Z.
+  update(true);
+  expect(uplight.intensity).toBeGreaterThan(0);
+  expect(uplight.intensity).toBeLessThan(halo.light.intensity);
+  expect(upperStrip.emissiveIntensity).toBeGreaterThan(0);
+  expect(halo.bulb.emissiveIntensity).toBeGreaterThan(0);
+  expect(getLights(scene)).toContain(uplight);
+
+  function expectHaloOff() {
+    expect(uplight.intensity).toBe(0);
+    expect(halo.light.intensity).toBe(0);
+    expect(upperStrip.emissiveIntensity).toBe(0);
+    expect(halo.bulb.emissiveIntensity).toBe(0);
+    expect(getLights(scene)).not.toContain(uplight);
+  }
+  update(false);
+  expectHaloOff();
+  deskLamp.active = otherLamp;
+  update(true);
+  expectHaloOff();
+  expect(getLights(scene)).toContain(otherLamp.light);
 });

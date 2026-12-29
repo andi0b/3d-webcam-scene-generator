@@ -313,3 +313,37 @@ test('a malformed saved angle cannot change lighting or exceed camera limits', a
   localStorage.clear();
 });
 
+test('the desk lamp picker offers three models and switches live', async () => {
+  const view = render(App);
+  await waitFor(() => expect(controls.update).toHaveBeenCalled());
+  await fireEvent.click(view.getByRole('tab', { name: 'Decoration' }));
+  const lampGroup = view.getByRole('radiogroup', { name: 'Desk lamp' });
+  for (const name of ['Poise', 'Halo', 'Banker']) expect(within(lampGroup).getByRole('radio', { name })).toBeTruthy();
+  expect(view.getByRole('radio', { name: 'Poise' }).getAttribute('aria-checked')).toBe('true');
+  await fireEvent.click(view.getByRole('radio', { name: 'Halo' }));
+  expect(view.getByRole('radio', { name: 'Halo' }).getAttribute('aria-checked')).toBe('true');
+  await waitFor(() => expect(controls.update).toHaveBeenLastCalledWith(expect.objectContaining({ lamp: 'halo' })));
+  await fireEvent.click(view.getByRole('radio', { name: 'Banker' }));
+  await waitFor(() => expect(controls.update).toHaveBeenLastCalledWith(expect.objectContaining({ lamp: 'banker' })));
+});
+
+test('saved looks with a missing or unknown lamp restore Poise and match the current look', async () => {
+  const values = { frame1:'', frame2:'', rollupArtwork:'', rollup:'retracted', chair:'reading' };
+  localStorage.setItem('roomlight.profiles.decoration', JSON.stringify([
+    { id:'legacy', name:'Legacy', values },
+    { id:'unknown', name:'Unknown', values:{ ...values, lamp:'unknown' } },
+  ]));
+  const view = render(App);
+  await waitFor(() => expect(controls.update).toHaveBeenCalled());
+  await fireEvent.click(view.getByRole('tab', { name:'Decoration' }));
+  for (const name of ['Legacy', 'Unknown']) {
+    await fireEvent.click(view.getByRole('radio', { name:'Halo' }));
+    const load = view.getByRole('button', { name:`Load ${name}` });
+    await waitFor(() => expect(load.disabled).toBe(false));
+    await fireEvent.click(load);
+    expect(load.getAttribute('aria-current')).toBe('true');
+    expect(view.getByRole('radio', { name:'Poise' }).getAttribute('aria-checked')).toBe('true');
+    await waitFor(() => expect(controls.update).toHaveBeenLastCalledWith(expect.objectContaining({ lamp:'poise' })));
+  }
+  localStorage.removeItem('roomlight.profiles.decoration');
+});

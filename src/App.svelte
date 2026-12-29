@@ -44,6 +44,7 @@
     resolution: [{value:'480',label:'480p'}, {value:'720',label:'720p'}, {value:'1080',label:'1080p'}, {value:'3k',label:'3K'}],
     preview: [{value:'fast',label:'Fast'}, {value:'realistic',label:'Realistic'}],
     chair: [{value:'reading',label:'Bentwood'}, {value:'solo',label:'Solo +'}],
+    lamp: [{value:'poise',label:'Poise'}, {value:'halo',label:'Halo'}, {value:'banker',label:'Banker'}],
     rollup: [{value:'retracted',label:'Retracted'}, {value:'extended',label:'Extended'}, {value:'absent',label:'Hidden'}],
     noise: [{value:'none',label:'None'}, {value:'low',label:'Low'}, {value:'high',label:'High'}],
   };
@@ -52,7 +53,7 @@
   let activeCameraProfile = $state(hmrData?.activeCameraProfile || ''), activeDecorationProfile = $state(hmrData?.activeDecorationProfile || '');
   const hmrSettings = hmrData?.settings;
   const cameraDefaults = { horizontal:0, height:0, tilt:0, pan:0, zoom:48, autoExposure:true, exposureEV:0 };
-  let settings = $state({ view:'city', mood:'day', weather:'sunny', ceiling:'low', desk:true, shelf:true, outside:true, fill:true, ...cameraDefaults, noise:'none', realistic:false, chair:'reading', rollup:'retracted', frame1:'', frame2:'', rollupArtwork:'', ...hmrSettings });
+  let settings = $state({ view:'city', mood:'day', weather:'sunny', ceiling:'low', desk:true, shelf:true, outside:true, fill:true, ...cameraDefaults, noise:'none', realistic:false, chair:'reading', lamp:'poise', rollup:'retracted', frame1:'', frame2:'', rollupArtwork:'', ...hmrSettings });
   const artworkFields = ['frame1', 'frame2', 'rollupArtwork'];
   let images = $state([]), imageError = $state(''), libraryReady = $state(false), libraryLoading = $state(true);
   let artworkError = $state('');
@@ -140,6 +141,7 @@
     librarySection?.querySelector('.row-action, .library-add')?.focus();
   }
   function resolveDecorationValue(field, value) {
+    if (field === 'lamp' && !options.lamp.some(option => option.value === value)) return 'poise';
     return artworkFields.includes(field) && typeof value === 'string' && value && !imageUrl(value) ? '' : value;
   }
   $effect(() => {
@@ -260,8 +262,11 @@
       <div class="section decor-section"><div class="section-title"><span>03</span><h2>Reading chair</h2></div>
         <div class="rollup-state"><ChoiceGroup label="Reading chair" options={options.chair} bind:value={settings.chair} /></div>
       </div>
-      <div class="section"><ProfileControls kind="decoration" fields={['frame1','frame2','rollupArtwork','rollup','chair']} bind:active={activeDecorationProfile} {settings} onLoad={next => Object.assign(settings, next)} resolveValue={resolveDecorationValue} loading={libraryLoading} /></div>
-      <div class="section decor-section" bind:this={librarySection}><div class="section-title"><span>04</span><h2>Your image library</h2></div>
+      <div class="section decor-section"><div class="section-title"><span>04</span><h2>Desk lamp</h2></div>
+        <div class="rollup-state"><ChoiceGroup label="Desk lamp" options={options.lamp} bind:value={settings.lamp} /></div>
+      </div>
+      <div class="section"><ProfileControls kind="decoration" fields={['frame1','frame2','rollupArtwork','rollup','chair','lamp']} bind:active={activeDecorationProfile} {settings} onLoad={next => Object.assign(settings, next)} resolveValue={resolveDecorationValue} loading={libraryLoading} /></div>
+      <div class="section decor-section" bind:this={librarySection}><div class="section-title"><span>05</span><h2>Your image library</h2></div>
         <p class="section-intro">Add once, use on any picture or the rollup. Images stay in this browser.</p>
         <FileInput accept="image/*" multiple disabled={!libraryReady} value={[]} onValueChange={(_, details) => addLibraryImages(details.added)} onReject={() => imageError = 'Choose an image file.'}>
           <FileInputDropzone class="image-drop-target library-drop" aria-label="Image library drop area" data-drop-target={fileDragging && libraryReady}>

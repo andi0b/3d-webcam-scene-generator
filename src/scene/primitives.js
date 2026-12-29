@@ -47,3 +47,10 @@ export function cylinder(parent, size, position, material) {
 export function sphere(parent, radius, position, material) {
   return addMesh(parent, new THREE.SphereGeometry(radius, 32, 24), material, position, true, false);
 }
+
+export function torus(parent, radius, tube, position, material) {
+  // Lay the ring flat in the XZ plane, like a rim sitting on a surface.
+  const geometry = new THREE.TorusGeometry(radius, tube, 16, 64);
+  geometry.rotateX(Math.PI / 2);
+  return addMesh(parent, geometry, material, position, true, true);
+}

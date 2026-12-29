@@ -8,7 +8,9 @@ import { createCeilingFixture } from './models/ceiling-fixture.js';
 import { createClerestory } from './models/clerestory.js';
 import { createCabinet } from './models/cabinet.js';
 import { box } from './primitives.js';
+import { createBankerLamp } from './models/banker-lamp.js';
 import { createDeskLamp } from './models/desk-lamp.js';
+import { createHaloLamp } from './models/halo-lamp.js';
 import { createMountainRelief } from './models/mountain-relief.js';
 import { createOutdoorBranches } from './models/outdoor-branches.js';
 import { createPlant } from './models/plant.js';
@@ -90,9 +92,18 @@ export function createRoom(assets, anisotropy, onTextureChanged, onArtworkError)
   const cabinet = createCabinet(wood, loadSurface);
   cabinet.position.set(2.84, 0, -.80);
   cabinet.rotation.y = -Math.PI / 2;
-  const deskLamp = createDeskLamp(dark);
-  deskLamp.group.position.set(-1.38, 1.16, 0);
-  cabinet.add(deskLamp.group);
+  // Three interchangeable lamps share the same spot on the cabinet top.
+  const deskLampVariants = [
+    { id: 'poise', ...createDeskLamp(dark) },
+    { id: 'halo', ...createHaloLamp() },
+    { id: 'banker', ...createBankerLamp() },
+  ];
+  for (const variant of deskLampVariants) {
+    variant.group.position.set(-1.38, 1.16, 0);
+    variant.group.visible = variant.id === 'poise';
+    cabinet.add(variant.group);
+  }
+  const deskLamp = { variants: deskLampVariants, active: deskLampVariants[0] };
   const imageMaterials = [];
   const pictureSizes = [[1.00,.70], [.75,.58]];
   const pictureAspect = ([width, height]) => (width - .14) / (height - .14);
@@ -219,6 +230,9 @@ export function createRoom(assets, anisotropy, onTextureChanged, onArtworkError)
   function updateDecoration(settings) {
     solo.visible = settings.chair === 'solo';
     chair.visible = !solo.visible;
+    const lampVariant = deskLampVariants.find(variant => variant.id === settings.lamp) ?? deskLampVariants[0];
+    deskLamp.active = lampVariant;
+    for (const variant of deskLampVariants) variant.group.visible = variant === lampVariant;
     rollup.visible = settings.rollup !== 'absent';
     rollup.userData.extended.visible = settings.rollup === 'extended';
     [settings.frame1Image, settings.frame2Image, settings.rollupImage].forEach((url, i) => setImage(i, url));

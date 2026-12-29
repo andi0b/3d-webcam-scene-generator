@@ -34,7 +34,7 @@ npm run build
 npm run preview
 ```
 
-`npm run build` creates the static site in `dist/`. Run `node tests/chair-dimensions.mjs` and `node tests/relief-colors.mjs` to check the chair geometry and relief colors.
+`npm run build` creates the static site in `dist/`. Run `node tests/chair-dimensions.mjs`, `node tests/lamp-dimensions.mjs` and `node tests/relief-colors.mjs` to check the chair geometry, lamp geometry and relief colors.
 
 ## Prepare textures
 

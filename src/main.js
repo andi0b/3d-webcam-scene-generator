@@ -93,7 +93,7 @@ export async function startStudio({ viewport, settings: initialSettings, onStatu
 
   function applyLighting() {
     const { view, mood, ceiling: ceilingMode, weather, outside, desk: deskOn, shelf: shelfOn, fill: fillOn } = settings;
-    const lightingSettings = [mood, ceilingMode, outside ? weather : '', outside, deskOn, shelfOn, fillOn];
+    const lightingSettings = [mood, ceilingMode, outside ? weather : '', outside, deskOn, settings.lamp, shelfOn, fillOn];
     const changed = lightingSettings.some((value, i) => value !== previousLighting?.[i]);
     const materialChanged = lightingSettings.slice(0, -1).some((value, i) => value !== previousLighting?.[i]);
     const previousBackdrop = backdrop.material.emissiveMap;
@@ -230,11 +230,11 @@ export async function startStudio({ viewport, settings: initialSettings, onStatu
       deferredSettings = next;
       return;
     }
-    const lightingKeys = ['view', 'mood', 'ceiling', 'weather', 'outside', 'desk', 'shelf', 'fill'];
+    const lightingKeys = ['view', 'mood', 'ceiling', 'weather', 'outside', 'desk', 'shelf', 'fill', 'lamp'];
     const cameraKeys = ['horizontal', 'height', 'pan', 'tilt', 'zoom'];
     lightingDirty ||= lightingKeys.some(key => settings[key] !== next[key]);
     cameraDirty ||= cameraKeys.some(key => settings[key] !== next[key]);
-    const furnitureChanged = settings.chair !== next.chair || settings.rollup !== next.rollup;
+    const furnitureChanged = settings.chair !== next.chair || settings.rollup !== next.rollup || settings.lamp !== next.lamp;
     if (furnitureChanged || ['frame1Image', 'frame2Image', 'rollupImage'].some(key => settings[key] !== next[key])) updateDecoration(next);
     if (furnitureChanged) {
       sceneDirty = true;
